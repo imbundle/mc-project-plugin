@@ -40,6 +40,27 @@ def test_snapshot_contains_local_and_github_capabilities(tmp_path: Path) -> None
     assert snapshot["fileDiffs"]["README.md"].startswith("diff --git")
     assert snapshot["branchLogs"]["main"][0]["hash"] == "a" * 40
 
+
+def test_snapshot_uses_head_when_no_current_or_base_branch_is_declared(tmp_path: Path) -> None:
+    class DetachedGit(FakeGit):
+        def branches(self):
+            return {"local": [], "remote": [], "remoteAlias": "origin", "repository": "https://github.com/example/repo.git"}
+
+        def commits(self, ref):
+            assert ref == "HEAD"
+            return []
+
+    record = ProjectRecord("demo", "Demo", tmp_path, True, "origin", None)
+    registry = Registry((tmp_path,), (record,))
+    repo_context = RepositoryContext("demo", "Demo", tmp_path, "origin", None, "https://github.com/example/repo.git")
+    service = ProjectService(registry, lambda _ctx: DetachedGit(), lambda _ctx: FakeGithub())
+
+    snapshot = service.snapshot(repo_context)
+
+    assert snapshot["commits"] == []
+    assert record.default_branch is None
+
+
 def test_snapshot_includes_a_diff_for_untracked_working_tree_files(tmp_path: Path) -> None:
     class UntrackedFile(FakeGit):
         def working_tree(self): return {"files": [{"path": "new.txt", "status": "??"}]}

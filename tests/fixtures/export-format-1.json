@@ -1,0 +1,116 @@
+{
+  "clients": [
+    {
+      "id": "acme",
+      "key_group": "acme",
+      "name": "Acme",
+      "vault": "/FIXTURE/Developer/vault/acme"
+    },
+    {
+      "id": "beta",
+      "key_group": "beta",
+      "name": "Beta Srl",
+      "vault": "/FIXTURE/Developer/vault/beta"
+    },
+    {
+      "id": "eta",
+      "key_group": "eta",
+      "name": "Èta Società",
+      "vault": "/FIXTURE/Developer/vault/beta"
+    },
+    {
+      "id": "zeta",
+      "key_group": "zeta",
+      "name": "Zeta",
+      "vault": "/FIXTURE/Developer/vault/beta"
+    }
+  ],
+  "format": 1,
+  "instances": [
+    {
+      "id": "beta-1",
+      "project": "erp",
+      "tui_card": "beta"
+    },
+    {
+      "id": "erp-19",
+      "project": "erp",
+      "tui_card": "acme"
+    }
+  ],
+  "projects": [
+    {
+      "client": "acme",
+      "documents": "/FIXTURE/Developer/doc/acme",
+      "id": "erp",
+      "key_group": "acme/erp",
+      "kind": "odoo",
+      "linked_to": null,
+      "name": "ERP",
+      "plans": "/FIXTURE/Developer/plans/erp",
+      "repositories": [
+        "erp-addons",
+        "lib"
+      ],
+      "vault": "/FIXTURE/Developer/vault/acme"
+    },
+    {
+      "client": "acme",
+      "documents": null,
+      "id": "lab",
+      "key_group": "acme/erp",
+      "kind": "lab",
+      "linked_to": "erp",
+      "name": "Lab",
+      "plans": null,
+      "repositories": [
+        "lib"
+      ],
+      "vault": "/FIXTURE/Developer/vault/acme"
+    },
+    {
+      "client": "beta",
+      "documents": null,
+      "id": "plan",
+      "key_group": "beta/plan",
+      "kind": "strategy",
+      "linked_to": null,
+      "name": "Plan",
+      "plans": "/FIXTURE/Developer/plans/site",
+      "repositories": [],
+      "vault": "/FIXTURE/Developer/vault/beta"
+    },
+    {
+      "client": "acme",
+      "documents": null,
+      "id": "zz",
+      "key_group": "acme/zz",
+      "kind": "product",
+      "linked_to": null,
+      "name": "Zeta Zeta",
+      "plans": null,
+      "repositories": [],
+      "vault": "/FIXTURE/Developer/vault/acme"
+    }
+  ],
+  "registry": "/FIXTURE/registry/dodomeki.db",
+  "repositories": [
+    {
+      "base_branch": "main",
+      "id": "erp-addons",
+      "ownership": "client",
+      "path": "/FIXTURE/Developer/repo/erp",
+      "remote": "git@github.com:acme/erp.git",
+      "upstream": null
+    },
+    {
+      "base_branch": null,
+      "id": "lib",
+      "ownership": "third-party",
+      "path": "/FIXTURE/Developer/repo/lib",
+      "remote": "https://github.com/me/lib",
+      "upstream": "https://github.com/up/lib"
+    }
+  ],
+  "schema_version": "3"
+}

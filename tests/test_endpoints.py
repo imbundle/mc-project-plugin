@@ -7,7 +7,7 @@ import endpoints
 from errors import ServiceError, service_error_from
 from github_adapter import GitHubAdapterError
 from git_adapter import GitAdapterError
-from registry import Registry
+from registry import Registry, RegistryError
 from tests.test_fase4_blockers import Github, MembershipGithub, make_service
 
 
@@ -31,6 +31,23 @@ def test_public_error_table_normalizes_canonical_statuses() -> None:
     assert service_error_from(GitHubAdapterError("INVALID_NOT_CANONICAL")).code == "INVALID_REQUEST"
     assert service_error_from(ServiceError("NOT_ALLOWED", 403)).status_code == 403
 
+
+
+@pytest.mark.parametrize("code", [
+    "UNKNOWN_REGISTRY_SOURCE", "INVALID_DODOMEKI_CONFIG", "DODOMEKI_EXPORT_FAILED",
+    "UNSUPPORTED_DODOMEKI_FORMAT", "AMBIGUOUS_REPOSITORY_LINK", "AMBIGUOUS_REMOTE_ALIAS",
+    "REGISTRY_REPOSITORY_INVALID",
+])
+def test_dodomeki_registry_errors_keep_their_public_code_and_502_status(code: str) -> None:
+    error = service_error_from(RegistryError(code))
+
+    assert (error.code, error.status_code) == (code, 502)
+
+
+def test_no_plans_directory_has_a_stable_404_status() -> None:
+    error = service_error_from(ServiceError("NO_PLANS_DIRECTORY", 502))
+
+    assert (error.code, error.status_code) == ("NO_PLANS_DIRECTORY", 404)
 
 
 def test_endpoint_boundary_normalizes_public_statuses() -> None:

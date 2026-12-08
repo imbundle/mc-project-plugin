@@ -4,9 +4,17 @@ import type { TreeResponse } from '../types'
 import { CodeTree } from './CodeTree'
 
 type PlansApi = Pick<typeof projectsApi, 'plansTree'>
+type RootStatus = 'loading' | 'unlinked' | 'missing' | 'empty' | 'error'
 type RootState =
-  | { status: 'loading' | 'unlinked' | 'empty' | 'error' }
+  | { status: RootStatus }
   | { status: 'ready'; tree: TreeResponse }
+const ROOT_MESSAGES: Record<RootStatus, string> = {
+  loading: 'Loading plans…',
+  unlinked: 'No plans folder is registered for this project.',
+  missing: 'The registered plans folder was not found.',
+  empty: 'No plans yet.',
+  error: 'Unable to load plans.',
+}
 
 export function PlansTree({
   projectId,
@@ -31,7 +39,13 @@ export function PlansTree({
       })
       .catch((error: unknown) => {
         if (!active) return
-        setRoot(error instanceof ApiError && error.status === 404 ? { status: 'unlinked' } : { status: 'error' })
+        setRoot(
+          error instanceof ApiError && error.code === 'NO_PLANS_DIRECTORY'
+            ? { status: 'unlinked' }
+            : error instanceof ApiError && error.status === 404
+              ? { status: 'missing' }
+              : { status: 'error' },
+        )
       })
     return () => {
       active = false
@@ -48,13 +62,7 @@ export function PlansTree({
     <div data-testid="plans-tree" className="min-w-0">
       {root.status !== 'ready' && (
         <div data-testid="plans-state" data-state={root.status} role="status" className="cp-11 text-text-muted px-2 py-1">
-          {root.status === 'loading'
-            ? 'Loading plans…'
-            : root.status === 'unlinked'
-              ? 'No plans folder is linked to this project.'
-              : root.status === 'empty'
-                ? 'No plans yet.'
-                : 'Unable to load plans.'}
+          {ROOT_MESSAGES[root.status]}
         </div>
       )}
       {root.status === 'ready' && (

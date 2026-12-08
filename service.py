@@ -239,7 +239,7 @@ class ProjectService:
         before = self._markers(git) if has_markers else None
         working = git.working_tree()
         branches = git.branches()
-        current = next((item["name"] for item in branches["local"] if item.get("current")), context.default_branch)
+        current = next((item["name"] for item in branches["local"] if item.get("current")), context.default_branch or "HEAD")
         commits = git.commits(current)
         local = {"workingTree": working, "branches": branches, "commits": commits}
         after = self._markers(git, local)

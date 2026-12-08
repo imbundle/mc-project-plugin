@@ -32,7 +32,7 @@ class RepositoryContext:
     name: str
     path: Path
     remote: str
-    default_branch: str
+    default_branch: str | None
     remote_url: str
     registry_epoch: int = 1
 

@@ -25,8 +25,12 @@ export interface ProjectSummary {
   name: string
   enabled: boolean
   remote: string
-  default_branch: string
+  default_branch: string | null
   repository?: string | null
+  project_name?: string
+  client_name?: string
+  kind?: string
+  ownership?: string
 }
 export interface FileEntry {
   path: string

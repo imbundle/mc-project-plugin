@@ -10,6 +10,7 @@ import pytest
 import endpoints
 from errors import ServiceError
 from registry import ProjectRecord, Registry, RegistryError
+from repository_context import RepositoryContext
 
 
 def _repo(path: Path, remote: str | None = None) -> Path:
@@ -136,6 +137,29 @@ def test_catalog_payload_shape_and_values(tmp_path: Path, monkeypatch: pytest.Mo
     assert items[1]["repository"] is None
 
 
+def test_dodomeki_catalog_preserves_null_branch_and_unknown_optional_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    record = ProjectRecord(
+        "erp-addons", "erp-addons", repo, True, "fork", None,
+        plans_category=None, plans_slug=None, project_name="ERP", client_name="Acme",
+        kind="future-kind", ownership="future-owner",
+    )
+    registry = Registry((repo,), (record,), epoch=1)
+    context = RepositoryContext("erp-addons", "erp-addons", repo, "fork", None, "https://github.com/acme/erp.git")
+    monkeypatch.setattr(endpoints, "resolve_context", lambda _registry, _project_id: context)
+
+    item = _payload(monkeypatch, registry)[0]
+
+    assert item["default_branch"] is None
+    assert item["project_name"] == "ERP"
+    assert item["client_name"] == "Acme"
+    assert item["kind"] == "future-kind"
+    assert item["ownership"] == "future-owner"
+
+
 def test_one_broken_project_does_not_fail_the_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     registry = Registry(
         (tmp_path,),
@@ -164,6 +188,20 @@ def test_registry_error_still_maps_to_502(monkeypatch: pytest.MonkeyPatch) -> No
     with pytest.raises(ServiceError) as exc:
         endpoints.listProjects({}, {}, None)
     assert (exc.value.code, exc.value.status_code) == ("SERVICE_UNAVAILABLE", 502)
+
+
+def test_dodomeki_error_code_survives_the_catalog_handler_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken() -> Registry:
+        raise RegistryError("DODOMEKI_EXPORT_FAILED")
+
+    monkeypatch.setattr(endpoints, "load_default_registry", broken)
+    monkeypatch.setattr(endpoints, "_REGISTRY", None)
+    monkeypatch.setattr(endpoints, "_PROJECT_SERVICE", None)
+
+    with pytest.raises(ServiceError) as exc:
+        endpoints.listProjects({}, {}, None)
+
+    assert (exc.value.code, exc.value.status_code) == ("DODOMEKI_EXPORT_FAILED", 502)
 
 
 def test_catalog_requires_authentication() -> None:

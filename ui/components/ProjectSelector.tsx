@@ -39,8 +39,8 @@ export function ProjectSelector({
   }, [open, onToggle])
 
   const cardBranch = (p: ProjectSummary): string | undefined => {
-    if (active && p.project_id === active.project_id) return activeBranch ?? p.default_branch
-    return p.default_branch || undefined
+    if (active && p.project_id === active.project_id) return activeBranch ?? p.default_branch ?? undefined
+    return p.default_branch ?? undefined
   }
   const cardChanged = (p: ProjectSummary): number | undefined => {
     if (active && p.project_id === active.project_id) return activeChanged
@@ -96,18 +96,35 @@ export function ProjectSelector({
                 data-value={project.project_id}
                 aria-selected={isActive}
                 onClick={() => onSelect(project.project_id)}
-                className={`proj-card ${isActive ? 'active' : ''}`}
+                className={`proj-card ${isActive ? 'active' : ''} ${
+                  project.default_branch === null ? 'no-base-branch' : ''
+                }`}
               >
                 <span className="picon">
                   <FolderGit2 size={14} />
                 </span>
                 <span className="min-w-0">
                   <span className="pname block truncate">{project.name}</span>
-                  <span className="premote block truncate">{project.repository ?? project.project_id}</span>
+                  <span className="premote block truncate">
+                    {[
+                      project.repository ?? project.project_id,
+                      project.project_name,
+                      project.client_name,
+                      project.kind,
+                      project.ownership,
+                    ]
+                      .filter((value): value is string => Boolean(value))
+                      .join(' · ')}
+                  </span>
                 </span>
                 <span className="pstate">
                   {changed !== undefined && <span className="pchanged">{changed} changed</span>}
                   {branch && <span className="pbranch cp-mono">{branch}</span>}
+                  {project.default_branch === null && (
+                    <span className="pbranch" title="Base branch not declared">
+                      Base branch not declared
+                    </span>
+                  )}
                   {isActive && (
                     <span className="pcheck" aria-label="Selected">
                       <Check size={14} />

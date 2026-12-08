@@ -163,12 +163,29 @@ def listProjects(body: dict[str, Any], params: Mapping[str, list[str]], auth: ob
     def operation() -> dict[str, object]:
         registry, _ = _runtime()
         deadline = time.monotonic() + _CATALOG_DERIVATION_BUDGET_SECONDS
-        items = [
-            {"project_id": p.project_id, "name": p.name, "enabled": p.enabled,
-             "remote": p.remote, "default_branch": p.default_branch,
-             "repository": _catalog_repository(registry, p, deadline)}
-            for p in registry.projects if p.enabled
-        ]
+        items = []
+        for project in registry.projects:
+            if not project.enabled:
+                continue
+            item = {
+                "project_id": project.project_id,
+                "name": project.name,
+                "enabled": project.enabled,
+                "remote": project.remote,
+                "default_branch": project.default_branch,
+                "repository": _catalog_repository(registry, project, deadline),
+            }
+            item.update({
+                field: value
+                for field, value in {
+                    "project_name": project.project_name,
+                    "client_name": project.client_name,
+                    "kind": project.kind,
+                    "ownership": project.ownership,
+                }.items()
+                if value is not None
+            })
+            items.append(item)
         return _ok(items)
 
     return _run(operation)
@@ -285,16 +302,26 @@ def _plans_record(registry: Registry, project_id: str) -> ProjectRecord:
 
 
 def _plans_root(record: ProjectRecord) -> Path:
-    slug = record.plans_slug or record.project_id
+    if record.plans_path is None and record.plans_category is None:
+        raise ServiceError("NO_PLANS_DIRECTORY", 404)
     plans_root = (Path.home() / "Developer" / "plans").resolve(strict=False)
-    mapped_root = plans_root / record.plans_category / slug
+    if record.plans_path is not None:
+        candidate = record.plans_path
+        if not candidate.is_absolute():
+            raise ServiceError("NOT_ALLOWED", 403)
+    else:
+        if record.plans_category is None:
+            raise ServiceError("NO_PLANS_DIRECTORY", 404)
+        candidate = plans_root / record.plans_category / (record.plans_slug or record.project_id)
     try:
-        resolved_root = mapped_root.resolve(strict=False)
+        resolved_root = candidate.resolve(strict=False)
     except (OSError, RuntimeError) as exc:
         raise ServiceError("NOT_ALLOWED", 403) from exc
-    if resolved_root != mapped_root:
+    if resolved_root == plans_root or not resolved_root.is_relative_to(plans_root):
         raise ServiceError("NOT_ALLOWED", 403)
-    return mapped_root
+    if record.plans_path is None and resolved_root != candidate:
+        raise ServiceError("NOT_ALLOWED", 403)
+    return resolved_root
 
 
 def _validate_plans_path(rel: str) -> None:

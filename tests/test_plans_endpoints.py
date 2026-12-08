@@ -138,6 +138,109 @@ def _call_file(path: str, project_id: str = "demo"):
     return endpoints.readPlanFile({}, {"project_id": [project_id], "path": [path]}, None)
 
 
+def _configure_direct_plans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plans_path: Path | None
+) -> Path:
+    home = tmp_path / "home"
+    plans_root = home / "Developer" / "plans"
+    monkeypatch.setattr(Path, "home", lambda: home)
+    record = ProjectRecord(
+        "demo", "Demo", tmp_path / "unused-repository", True, "origin", None,
+        plans_category=None, plans_slug=None, plans_path=plans_path,
+    )
+    monkeypatch.setattr(endpoints, "_runtime", lambda: (Registry((), (record,), epoch=1), object()))
+    monkeypatch.setattr(
+        endpoints, "resolve_context",
+        lambda *_args: pytest.fail("Plans endpoints must not resolve a Git repository"),
+    )
+    return plans_root
+
+
+def test_missing_plans_mapping_returns_404_without_reading_any_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure_direct_plans(tmp_path, monkeypatch, None)
+    monkeypatch.setattr(Path, "resolve", lambda *_args, **_kwargs: pytest.fail("null plans must not resolve filesystem paths"))
+    monkeypatch.setattr(endpoints.file_explorer, "list_tree", lambda *_args: pytest.fail("null plans must not read"))
+    monkeypatch.setattr(endpoints.file_explorer, "read_file", lambda *_args: pytest.fail("null plans must not read"))
+
+    for action in (lambda: _call_tree(), lambda: _call_file("README.md")):
+        with pytest.raises(ServiceError) as exc:
+            action()
+        assert (exc.value.code, exc.value.status_code) == ("NO_PLANS_DIRECTORY", 404)
+
+
+def test_direct_plans_path_is_used_by_both_handlers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    plans_path = home / "Developer" / "plans" / "erp"
+    plans_path.mkdir(parents=True)
+    content = "# Exact registry path\n"
+    (plans_path / "README.md").write_text(content, encoding="utf-8")
+    _configure_direct_plans(tmp_path, monkeypatch, plans_path)
+
+    tree = _call_tree()
+    file = _call_file("README.md")
+
+    assert [entry["name"] for entry in tree["data"]["entries"]] == ["README.md"]
+    assert file["data"]["content"] == content
+
+
+def test_direct_plans_path_allows_symlink_that_stays_inside_plans_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plans_root = _configure_direct_plans(tmp_path, monkeypatch, None)
+    target = plans_root / "target"
+    target.mkdir(parents=True)
+    (target / "README.md").write_text("# Contained target\n", encoding="utf-8")
+    alias = plans_root / "alias"
+    alias.symlink_to(target, target_is_directory=True)
+    record = ProjectRecord(
+        "demo", "Demo", tmp_path / "unused-repository", True, "origin", None,
+        plans_category=None, plans_slug=None, plans_path=alias,
+    )
+    monkeypatch.setattr(endpoints, "_runtime", lambda: (Registry((), (record,), epoch=1), object()))
+
+    result = _call_file("README.md")
+
+    assert result["data"]["content"] == "# Contained target\n"
+
+
+def test_direct_plans_path_cannot_be_the_approved_root_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plans_root = tmp_path / "home" / "Developer" / "plans"
+    plans_root.mkdir(parents=True)
+    _configure_direct_plans(tmp_path, monkeypatch, plans_root)
+
+    with pytest.raises(ServiceError) as exc:
+        _call_tree()
+
+    assert (exc.value.code, exc.value.status_code) == ("NOT_ALLOWED", 403)
+
+
+def test_direct_plans_path_rejects_symlink_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plans_root = _configure_direct_plans(tmp_path, monkeypatch, None)
+    plans_root.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    escape = plans_root / "escape"
+    escape.symlink_to(outside, target_is_directory=True)
+    record = ProjectRecord(
+        "demo", "Demo", tmp_path / "unused-repository", True, "origin", None,
+        plans_category=None, plans_slug=None, plans_path=escape,
+    )
+    monkeypatch.setattr(endpoints, "_runtime", lambda: (Registry((), (record,), epoch=1), object()))
+
+    with pytest.raises(ServiceError) as exc:
+        _call_tree()
+
+    assert (exc.value.code, exc.value.status_code) == ("NOT_ALLOWED", 403)
+
+
 def test_read_plan_file_returns_bounded_markdown_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

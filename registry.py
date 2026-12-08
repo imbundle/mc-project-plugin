@@ -25,9 +25,14 @@ class ProjectRecord:
     path: Path
     enabled: bool
     remote: str
-    default_branch: str
-    plans_category: str = "project"
+    default_branch: str | None
+    plans_category: str | None = "project"
     plans_slug: str | None = None
+    plans_path: Path | None = None
+    project_name: str | None = None
+    client_name: str | None = None
+    kind: str | None = None
+    ownership: str | None = None
 
 
 @dataclass(frozen=True)
@@ -49,7 +54,9 @@ def _identity(registry: Registry) -> tuple[object, ...]:
     return (
         tuple(str(root) for root in registry.approved_roots),
         tuple((item.project_id, item.name, str(item.path.expanduser().resolve(strict=False)), item.enabled,
-               item.remote, item.default_branch, item.plans_category, item.plans_slug)
+               item.remote, item.default_branch, item.plans_category, item.plans_slug,
+               str(item.plans_path) if item.plans_path is not None else None,
+               item.project_name, item.client_name, item.kind, item.ownership)
               for item in registry.projects),
     )
 

@@ -20,9 +20,9 @@ class GitRunnerError(RuntimeError):
 
 
 class GitRunner:
-    ALLOWED_OPERATIONS = {"status", "branches", "remote-branches", "remote", "rev-parse", "log", "show", "show-diff", "diff", "diff-untracked", "fingerprint-head", "fingerprint-status", "fingerprint-remotes", "fingerprint-branches", "fingerprint-current-branch"}
+    ALLOWED_OPERATIONS = {"status", "branches", "remote-branches", "remote", "remote-list", "rev-parse", "log", "show", "show-diff", "diff", "diff-untracked", "fingerprint-head", "fingerprint-status", "fingerprint-remotes", "fingerprint-branches", "fingerprint-current-branch"}
     ALLOWED_COMMANDS = {"status": "status", "branches": "for-each-ref", "remote-branches": "for-each-ref",
-                       "remote": "remote", "rev-parse": "rev-parse", "log": "log", "show": "show", "show-diff": "show", "diff": "diff", "diff-untracked": "diff",
+                       "remote": "remote", "remote-list": "remote", "rev-parse": "rev-parse", "log": "log", "show": "show", "show-diff": "show", "diff": "diff", "diff-untracked": "diff",
                        "fingerprint-head": "rev-parse", "fingerprint-status": "status", "fingerprint-remotes": "for-each-ref",
                        "fingerprint-branches": "for-each-ref", "fingerprint-current-branch": "symbolic-ref"}
     FORBIDDEN_ARGS = {"--git-dir", "--work-tree", "--exec-path", "--upload-pack", "--receive-pack", "-c"}
@@ -39,6 +39,8 @@ class GitRunner:
             return len(args) == 3 and args[1] == "--format=%(refname:short)\t%(HEAD)\t%(upstream:short)\t%(upstream:track)" and args[2] == "refs/heads"
         if operation == "remote-branches":
             return args[1:] == ["--format=%(refname:short)", "refs/remotes"]
+        if operation == "remote-list":
+            return args == ["remote", "-v"]
         if operation == "remote":
             return len(args) == 3 and args[1] == "get-url" and bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]{0,63}", args[2]))
         if operation == "rev-parse":

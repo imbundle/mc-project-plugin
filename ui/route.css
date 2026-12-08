@@ -272,6 +272,25 @@
   gap: 6px;
   flex-shrink: 0;
 }
+#project-options .proj-card.no-base-branch {
+  flex-wrap: wrap;
+}
+#project-options .proj-card.no-base-branch > .min-w-0 {
+  flex: 1 1 0%;
+}
+#project-options .proj-card.no-base-branch .pstate {
+  flex: 0 1 calc(100% - 38px);
+  margin-left: 38px;
+  justify-content: flex-start;
+}
+#project-options .proj-card.no-base-branch .premote {
+  display: -webkit-box;
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 #project-options .proj-card .pchanged {
   font-size: 10.5px;
   color: var(--color-warning);
