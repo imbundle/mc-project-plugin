@@ -130,6 +130,27 @@ export function createRouteController(api: RouteApi) {
     listeners.forEach((listener) => listener())
   }
   const update = (patch: Partial<RouteState>) => publish({ ...state, ...patch })
+  const clearProjectState = (): Partial<RouteState> => ({
+    snapshot: undefined,
+    focus: null,
+    detail: undefined,
+    detailLoading: false,
+    error: undefined,
+    mutation: false,
+    mutationMessage: '',
+    mutationBusy: false,
+    selectedCommitHash: undefined,
+    selectorOpen: false,
+    mode: 'git',
+    codePath: undefined,
+    codeFile: undefined,
+    codeLoading: false,
+    codeError: undefined,
+    planPath: undefined,
+    planFile: undefined,
+    planLoading: false,
+    planError: undefined,
+  })
   const currentToken = () => token
   const loadSnapshot = async (id: string, requestToken = snapshotToken, recovery = false) => {
     update({ loading: true, detail: undefined, error: undefined, detailLoading: false })
@@ -168,34 +189,38 @@ export function createRouteController(api: RouteApi) {
     ++mutationToken
     update({
       activeId: id,
-      snapshot: undefined,
-      focus: null,
-      detail: undefined,
-      detailLoading: false,
-      selectedCommitHash: undefined,
-      error: undefined,
-      mutation: false,
-      mutationMessage: '',
-      mutationBusy: false,
-      selectorOpen: false,
-      mode: 'git',
-      codePath: undefined,
-      codeFile: undefined,
-      codeLoading: false,
-      codeError: undefined,
-      planPath: undefined,
-      planFile: undefined,
-      planLoading: false,
-      planError: undefined,
+      ...clearProjectState(),
     })
     return loadSnapshot(id, requestToken)
   }
   const refresh = () => {
-    if (!state.activeId) return Promise.resolve()
+    const recovery = state.mutationBusy && state.mutationMessage.startsWith('Mutation indeterminate')
+    if (state.mutationBusy && !recovery) return Promise.resolve()
     const requestToken = ++snapshotToken
     ++token
-    const recovery = state.mutationBusy && state.mutationMessage.startsWith('Mutation indeterminate')
-    const promise = loadSnapshot(state.activeId, requestToken, recovery)
+    update({ detailLoading: false })
+    const promise = (async () => {
+      try {
+        const items = await api.catalog()
+        if (!mounted || requestToken !== snapshotToken) return
+        const enabledItems = items.filter((item) => item.enabled)
+        const active = enabledItems.find((item) => item.project_id === state.activeId)
+        if (active) {
+          update({ catalog: enabledItems })
+          await loadSnapshot(active.project_id, requestToken, recovery)
+        } else if (recovery && state.activeId) {
+          await loadSnapshot(state.activeId, requestToken, true)
+        } else if (recovery) return
+        else if (enabledItems[0]) {
+          update({ catalog: enabledItems })
+          await selectProject(enabledItems[0].project_id)
+        } else {
+          update({ ...clearProjectState(), catalog: [], activeId: undefined, loading: false })
+        }
+      } catch (cause) {
+        if (mounted && requestToken === snapshotToken) update({ loading: false, error: asError(cause) })
+      }
+    })()
     return promise.then(() => {
       if (
         state.mutationBusy &&

@@ -65,7 +65,7 @@ async function mountedRoute(
   snapshot = fixture.data,
   allowReadBack = false,
   otherSnapshot?: unknown,
-  plansRoot: 'ready' | 'empty' | 'unlinked' | 'error' = 'ready',
+  plansRoot: 'ready' | 'empty' | 'unlinked' | 'no-plans' | 'error' = 'ready',
 ) {
   const window = installDom()
   let snapshotReads = 0
@@ -112,6 +112,7 @@ async function mountedRoute(
     if (url.includes('/plans/tree?')) {
       if (url.includes('path=subplans')) return new Response(JSON.stringify({ error: 'NOT_ALLOWED' }), { status: 403 })
       if (plansRoot === 'unlinked') return new Response(JSON.stringify({ error: 'NOT_FOUND' }), { status: 404 })
+      if (plansRoot === 'no-plans') return new Response(JSON.stringify({ error: 'NO_PLANS_DIRECTORY' }), { status: 404 })
       if (plansRoot === 'error') return new Response(JSON.stringify({ error: 'SERVICE_UNAVAILABLE' }), { status: 502 })
       return response({
         path: '',
@@ -1304,6 +1305,53 @@ test(
 )
 
 test(
+  'project selector shows unknown Dodomeki metadata and the missing base-branch state',
+  { concurrency: false },
+  async () => {
+    installDom()
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const project = {
+      project_id: 'erp-addons',
+      name: 'erp-addons',
+      enabled: true,
+      remote: 'fork',
+      default_branch: null,
+      repository: 'acme/erp',
+      project_name: 'ERP',
+      client_name: 'Acme',
+      kind: 'future-kind',
+      ownership: 'future-owner',
+    }
+    await act(async () => {
+      root.render(
+        React.createElement(ProjectSelector, {
+          active: project,
+          projects: [project],
+          open: true,
+          onToggle: () => undefined,
+          onSelect: () => undefined,
+          activeBranch: 'main',
+        }),
+      )
+      await sleep()
+    })
+    try {
+      const card = host.querySelector<HTMLElement>('[data-value="erp-addons"]')
+      assert.ok(card)
+      for (const label of ['erp-addons', 'acme/erp', 'ERP', 'Acme', 'future-kind', 'future-owner'])
+        assert.ok(card.textContent?.includes(label), `card includes ${label}`)
+      assert.ok(card.textContent?.includes('Base branch not declared'))
+      assert.ok(card.classList.contains('no-base-branch'))
+      assert.ok(card.querySelector('.pcheck'))
+    } finally {
+      await act(async () => root.unmount())
+    }
+  },
+)
+
+test(
   'project selector trigger falls back to project_id when snapshot repository is absent',
   { concurrency: false },
   async () => {
@@ -1342,6 +1390,87 @@ test('renders capability notice and retains last-good DOM after a failed refresh
   }
 })
 
+test('Refresh adds a new registry entry without reloading the route', { concurrency: false }, async () => {
+  const route = await mountedRoute(fixture.data, true)
+  const originalFetch = globalThis.fetch
+  let catalogReads = 0
+  globalThis.fetch = async (input, init) => {
+    if (String(input).endsWith('/catalog')) {
+      catalogReads += 1
+      return response([
+        { project_id: 'demo', name: 'Demo', enabled: true, remote: 'origin', default_branch: 'main' },
+        { project_id: 'other', name: 'Other', enabled: true, remote: 'origin', default_branch: 'main' },
+        {
+          project_id: 'added', name: 'Added', enabled: true, remote: 'origin', default_branch: null,
+          project_name: 'New project', client_name: 'Acme', kind: 'product', ownership: 'ours',
+        },
+      ])
+    }
+    return originalFetch(input, init)
+  }
+  try {
+    await click(route.host, '[data-testid="route-refresh"]')
+    await act(async () => sleep(50))
+    await click(route.host, '#mc-project-header [aria-controls="project-options"]')
+
+    const added = route.host.querySelector<HTMLElement>('[data-value="added"]')
+    assert.ok(added)
+    assert.match(added.textContent ?? '', /New project.*Acme.*product.*ours/)
+    assert.match(added.textContent ?? '', /Base branch not declared/)
+    assert.equal(catalogReads, 1)
+  } finally {
+    globalThis.fetch = originalFetch
+    await act(async () => route.root.unmount())
+    route.window.happyDOM.abort()
+  }
+})
+
+test('Refresh clears the route into its empty state when the catalog becomes empty', { concurrency: false }, async () => {
+  const route = await mountedRoute(fixture.data, true)
+  const originalFetch = globalThis.fetch
+  let catalogReads = 0
+  globalThis.fetch = async (input, init) => {
+    if (String(input).endsWith('/catalog')) {
+      catalogReads += 1
+      return response([])
+    }
+    return originalFetch(input, init)
+  }
+  try {
+    await click(route.host, '[data-testid="route-refresh"]')
+    await act(async () => sleep(50))
+
+    assert.match(route.host.textContent ?? '', /No projects available\./)
+    assert.equal(route.host.querySelector('#mc-project-header'), null)
+    assert.equal(catalogReads, 1)
+  } finally {
+    globalThis.fetch = originalFetch
+    await act(async () => route.root.unmount())
+    route.window.happyDOM.abort()
+  }
+})
+
+test('catalog refresh failure leaves the last-known-good route visible', { concurrency: false }, async () => {
+  const route = await mountedRoute(fixture.data, true)
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    if (String(input).endsWith('/catalog')) return response({ error: 'DODOMEKI_EXPORT_FAILED' }, 502)
+    return originalFetch(input, init)
+  }
+  try {
+    await click(route.host, '[data-testid="route-refresh"]')
+    await act(async () => sleep(50))
+
+    assert.match(route.host.textContent ?? '', /Refresh unavailable; showing last-known-good data/)
+    assert.match(route.host.textContent ?? '', /src\/app\.ts/)
+    assert.ok(route.host.querySelector('#mc-project-header'))
+  } finally {
+    globalThis.fetch = originalFetch
+    await act(async () => route.root.unmount())
+    route.window.happyDOM.abort()
+  }
+})
+
 test('#45 the Plans mode tab is reachable by keyboard arrow navigation', { concurrency: false }, async () => {
   const route = await mountedRoute()
   try {
@@ -1350,6 +1479,20 @@ test('#45 the Plans mode tab is reachable by keyboard arrow navigation', { concu
     await press(route.host, '[role="tab"][data-mode="code"]', 'ArrowRight')
     assert.equal(route.host.querySelector('[role="tab"][data-mode="plans"]')?.getAttribute('aria-selected'), 'true')
     assert.ok(route.host.querySelector('[data-testid="plans-tree"]'))
+  } finally {
+    await act(async () => route.root.unmount())
+    route.window.happyDOM.abort()
+  }
+})
+
+test('#45 the Plans mode explains an unregistered plans directory', { concurrency: false }, async () => {
+  const route = await mountedRoute(fixture.data, false, undefined, 'no-plans')
+  try {
+    await click(route.host, '[role="tab"][data-mode="plans"]')
+    const state = route.host.querySelector('[data-testid="plans-state"]')
+    assert.equal(state?.getAttribute('data-state'), 'unlinked')
+    assert.match(state?.textContent ?? '', /No plans folder is registered/)
+    assert.equal(route.requestLog.some((url) => url.includes('/plans/file?')), false)
   } finally {
     await act(async () => route.root.unmount())
     route.window.happyDOM.abort()
@@ -1380,7 +1523,7 @@ test('#45 Plans mode loads and renders Markdown safely; folder states remain dis
 
   for (const [folderState, expected] of [
     ['empty', 'empty'],
-    ['unlinked', 'unlinked'],
+    ['unlinked', 'missing'],
     ['error', 'error'],
   ] as const) {
     const route = await mountedRoute(fixture.data, false, undefined, folderState)

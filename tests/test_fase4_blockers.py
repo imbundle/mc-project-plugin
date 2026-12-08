@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -308,7 +310,9 @@ def test_snapshot_contract_fixtures_validate_envelope_and_capability_shapes() ->
             datetime.fromisoformat(capability["observedAt"])
 
 
-def test_actual_host_dispatcher_serializes_plugin_success_without_leaking_secrets(monkeypatch) -> None:
+def test_actual_host_dispatcher_serializes_plugin_success_without_leaking_secrets(
+    tmp_path: Path, monkeypatch
+) -> None:
     import sys
 
     host_root_value = os.environ.get("MC_PROJECT_HOST_ROOT")
@@ -319,11 +323,15 @@ def test_actual_host_dispatcher_serializes_plugin_success_without_leaking_secret
         pytest.fail(f"MC_PROJECT_HOST_ROOT is not a directory: {host_root}")
     host_server = host_root / "server"
     plugin_root = Path(__file__).resolve().parents[1]
+    external_dir = tmp_path / "external-plugins"
+    external_dir.mkdir()
+    (external_dir / "mc-project-plugin").symlink_to(plugin_root, target_is_directory=True)
     sys.path.insert(0, str(host_server))
     try:
         from plugins.loader import PluginLoader, dispatch_plugin_request
-        loader = PluginLoader(internal_dir=host_root / "nonexistent-internal", external_dir=plugin_root.parent)
+        loader = PluginLoader(internal_dir=host_root / "nonexistent-internal", external_dir=external_dir)
         assert loader.load_plugin("mc-project-plugin")
+        assert loader.get_plugin_dir("mc-project-plugin").resolve() == plugin_root.resolve()
         monkeypatch.setattr("plugins.loader._loader", loader)
         module = loader.get_module("mc-project-plugin")
         empty_registry = Registry((), ())
@@ -338,3 +346,129 @@ def test_actual_host_dispatcher_serializes_plugin_success_without_leaking_secret
     assert response["ok"] is True
     assert set(response["meta"]) == {"schemaVersion", "requestId", "observedAt"}
     assert "MC_PROJECT_GITHUB_TOKEN" not in json.dumps(response)
+
+
+@pytest.mark.parametrize(
+    ("source", "export_fails"),
+    [("config", False), ("dodomeki", False), ("dodomeki", True)],
+)
+def test_actual_host_dispatcher_loads_isolated_registry_sources(
+    tmp_path: Path, source: str, export_fails: bool
+) -> None:
+    host_root_value = os.environ.get("MC_PROJECT_HOST_ROOT")
+    if not host_root_value:
+        pytest.skip("set MC_PROJECT_HOST_ROOT to run tests against a real Mission Control checkout")
+    assert host_root_value is not None
+    host_root = Path(host_root_value).expanduser().resolve()
+    plugin_root = Path(__file__).resolve().parents[1]
+    sandbox = tmp_path / "sandbox"
+    home = sandbox / "home"
+    bin_dir = sandbox / "bin"
+    external_dir = sandbox / "external-plugins"
+    config_dir = home / ".config" / "mission-control" / "mc-project-plugin"
+    config_dir.mkdir(parents=True)
+    bin_dir.mkdir(parents=True)
+    external_dir.mkdir()
+    (external_dir / "mc-project-plugin").symlink_to(plugin_root, target_is_directory=True)
+    config = {"version": 1, "source": source}
+    env = os.environ.copy()
+    if source == "config":
+        config.update({"approvedRoots": [], "projects": []})
+    else:
+        repo_path = home / "Developer" / "repo"
+        registry_path = home / "Developer" / "registry" / "dodomeki.db"
+        registry_path.parent.mkdir(parents=True)
+        registry_path.touch()
+        repo_path.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo_path)], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo_path), "remote", "add", "origin", "https://github.com/acme/repo.git"],
+            check=True,
+        )
+        export = {
+            "format": 1,
+            "registry": str(registry_path),
+            "clients": [{"id": "client", "name": "Client"}],
+            "projects": [{
+                "id": "project",
+                "client": "client",
+                "name": "Project",
+                "kind": "future-kind",
+                "plans": None,
+                "repositories": ["repo"],
+            }],
+            "repositories": [{
+                "id": "repo",
+                "path": str(repo_path),
+                "remote": "https://github.com/acme/repo.git",
+                "ownership": "future-owner",
+                "base_branch": None,
+            }],
+        }
+        executable = bin_dir / "dodomeki"
+        if export_fails:
+            executable.write_text("#!/usr/bin/env python3\nraise SystemExit(7)\n", encoding="utf-8")
+        else:
+            executable.write_text(
+                "#!/usr/bin/env python3\nprint(" + repr(json.dumps(export)) + ")\n", encoding="utf-8"
+            )
+        executable.chmod(0o755)
+    (config_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    env.update({
+        "HOME": str(home),
+        "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+        "PYTHONPATH": str(host_root / "server"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    })
+    script = """
+import json
+import sys
+from pathlib import Path
+from plugins.loader import PluginLoader, dispatch_plugin_request
+from plugins import loader as plugin_loader
+
+host_root = Path(sys.argv[1])
+plugin_root = Path(sys.argv[2]).resolve()
+external_dir = Path(sys.argv[3])
+loader = PluginLoader(internal_dir=host_root / "nonexistent-internal", external_dir=external_dir)
+assert loader.load_plugin("mc-project-plugin")
+assert loader.get_plugin_dir("mc-project-plugin").resolve() == plugin_root
+plugin_loader._loader = loader
+handled, response, status = dispatch_plugin_request(
+    "GET", "/api/local/mc-project-plugin/projects/catalog", {}, {}, auth=None
+)
+result = {"handled": handled, "response": response, "status": status}
+if response.get("ok"):
+    handled, plans, plans_status = dispatch_plugin_request(
+        "GET", "/api/local/mc-project-plugin/projects/plans/tree", {}, {"project_id": ["repo"]}, auth=None
+    )
+    result["plans"] = {"handled": handled, "response": plans, "status": plans_status}
+print(json.dumps(result))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(host_root), str(plugin_root), str(external_dir)],
+        cwd=host_root,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    observed = json.loads(result.stdout)
+    assert observed["handled"] is True
+    if source == "config":
+        assert observed["status"] == 200
+        assert observed["response"]["ok"] is True
+        assert observed["response"]["data"] == []
+    elif export_fails:
+        assert observed["status"] == 502
+        assert observed["response"]["error"] == "DODOMEKI_EXPORT_FAILED"
+        assert observed["response"]["detail"] == "DODOMEKI_EXPORT_FAILED"
+    else:
+        item = observed["response"]["data"][0]
+        assert observed["status"] == 200
+        assert observed["response"]["ok"] is True
+        assert (item["project_id"], item["remote"], item["default_branch"]) == ("repo", "origin", None)
+        assert (item["kind"], item["ownership"]) == ("future-kind", "future-owner")
+        assert observed["plans"]["status"] == 404
+        assert observed["plans"]["response"]["error"] == "NO_PLANS_DIRECTORY"
+        assert observed["plans"]["response"]["detail"] == "NO_PLANS_DIRECTORY"

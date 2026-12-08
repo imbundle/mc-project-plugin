@@ -128,13 +128,28 @@ function project(value: unknown): value is ProjectSummary {
     hasRequiredKeys(
       value,
       ['project_id', 'name', 'enabled', 'default_branch'],
-      ['project_id', 'name', 'enabled', 'remote', 'default_branch', 'repository'],
+      [
+        'project_id',
+        'name',
+        'enabled',
+        'remote',
+        'default_branch',
+        'repository',
+        'project_name',
+        'client_name',
+        'kind',
+        'ownership',
+      ],
     ) &&
     string(value.project_id, 64) &&
     string(value.name, 256) &&
     typeof value.enabled === 'boolean' &&
     string(value.remote, 512) &&
-    string(value.default_branch, 256) &&
+    (value.default_branch === null || string(value.default_branch, 256)) &&
+    (value.project_name === undefined || string(value.project_name, 256)) &&
+    (value.client_name === undefined || string(value.client_name, 256)) &&
+    (value.kind === undefined || string(value.kind, 128)) &&
+    (value.ownership === undefined || string(value.ownership, 128)) &&
     optionalString(value.repository, 512)
   )
 }
@@ -887,13 +902,17 @@ export const projectsApi = {
     if (!boundedArray(data, MAX_PROJECTS, project)) throw new ApiError('INVALID_RESPONSE')
     return data
       .filter((item) => item.enabled)
-      .map(({ project_id, name, enabled, remote, default_branch, repository }) => ({
-        project_id,
-        name,
-        enabled,
-        remote,
-        default_branch,
-        repository,
+      .map((item) => ({
+        project_id: item.project_id,
+        name: item.name,
+        enabled: item.enabled,
+        remote: item.remote,
+        default_branch: item.default_branch,
+        repository: item.repository,
+        ...(item.project_name !== undefined ? { project_name: item.project_name } : {}),
+        ...(item.client_name !== undefined ? { client_name: item.client_name } : {}),
+        ...(item.kind !== undefined ? { kind: item.kind } : {}),
+        ...(item.ownership !== undefined ? { ownership: item.ownership } : {}),
       }))
   },
   async snapshot(projectId: string, recovery = false): Promise<Snapshot> {

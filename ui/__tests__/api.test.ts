@@ -273,6 +273,34 @@ test('catalog propagates repository for both owner/repo and null (#25)', async (
   )
 })
 
+test('catalog preserves Dodomeki metadata and a null base branch through validation and projection', async () => {
+  const [project] = await withCatalog(
+    [catalogEntry({
+      default_branch: null,
+      project_name: 'ERP',
+      client_name: 'Acme',
+      kind: 'future-kind',
+      ownership: 'future-owner',
+    })],
+    () => projectsApi.catalog(),
+  )
+
+  assert.equal(project.default_branch, null)
+  assert.equal(project.project_name, 'ERP')
+  assert.equal(project.client_name, 'Acme')
+  assert.equal(project.kind, 'future-kind')
+  assert.equal(project.ownership, 'future-owner')
+})
+
+test('catalog rejects invalid optional Dodomeki metadata and non-string base branches', async () => {
+  for (const extra of [{ kind: null }, { client_name: 42 }, { default_branch: 7 }]) {
+    await assert.rejects(
+      withCatalog([catalogEntry(extra)], () => projectsApi.catalog()),
+      (error: unknown) => error instanceof ApiError && error.code === 'INVALID_RESPONSE',
+    )
+  }
+})
+
 test('catalog rejects a foreign key and a non-string repository (#25)', async () => {
   await assert.rejects(
     withCatalog([catalogEntry({ injected: 'x' })], () => projectsApi.catalog()),

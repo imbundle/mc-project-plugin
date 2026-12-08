@@ -376,6 +376,210 @@ test('the route controller path performs selection, stale response guarding, foc
   assert.equal(failing.getState().error?.code, 'NETWORK')
 })
 
+test('refresh rereads the catalog and keeps the selected snapshot visible until reconciliation completes', async () => {
+  const first = snapshot()
+  const refreshed = { ...first, snapshotId: 'snapshot-refreshed' }
+  const added = { project_id: 'added', name: 'Added', enabled: true, remote: 'origin', default_branch: 'main' }
+  const catalogRead = deferred()
+  const snapshotRead = deferred()
+  const initialCatalog = [
+    { project_id: 'demo', name: 'Demo', enabled: true, remote: 'origin', default_branch: 'main' },
+    { project_id: 'other', name: 'Other', enabled: true, remote: 'origin', default_branch: 'main' },
+  ]
+  let catalogReads = 0
+  let demoSnapshotReads = 0
+  const controller = createRouteController(
+    routeApi(
+      { demo: first, added: { ...first, project_id: 'added' } },
+      {
+        catalog: async () => (++catalogReads === 1 ? initialCatalog : catalogRead.promise),
+        snapshot: async (id) => {
+          if (id !== 'demo') return { ...first, project_id: id }
+          demoSnapshotReads += 1
+          return demoSnapshotReads === 1 ? first : snapshotRead.promise
+        },
+      },
+    ),
+  )
+  await controller.mount()
+  const refreshing = controller.refresh()
+
+  assert.equal(catalogReads, 2)
+  assert.equal(controller.getState().snapshot, first)
+  catalogRead.resolve([...initialCatalog, added])
+  await Promise.resolve()
+  snapshotRead.resolve(refreshed)
+  await refreshing
+
+  assert.deepEqual(controller.getState().catalog.map((project) => project.project_id), ['demo', 'other', 'added'])
+  assert.equal(controller.getState().activeId, 'demo')
+  assert.equal(controller.getState().snapshot?.snapshotId, 'snapshot-refreshed')
+})
+
+test('refresh replaces a removed active project and retires it from selection', async () => {
+  const first = snapshot()
+  const other = { ...first, project_id: 'other', snapshotId: 'snapshot-other' }
+  let catalogReads = 0
+  const controller = createRouteController(
+    routeApi(
+      { demo: first, other },
+      {
+        catalog: async () => {
+          catalogReads += 1
+          return catalogReads === 1
+            ? [
+                { project_id: 'demo', name: 'Demo', enabled: true, remote: 'origin', default_branch: 'main' },
+                { project_id: 'other', name: 'Other', enabled: true, remote: 'origin', default_branch: 'main' },
+              ]
+            : [{ project_id: 'other', name: 'Other', enabled: true, remote: 'origin', default_branch: 'main' }]
+        },
+      },
+    ),
+  )
+  await controller.mount()
+  controller.setMode('code')
+  await controller.openCodeFile('src/app.ts')
+
+  await controller.refresh()
+  await controller.selectProject('demo')
+
+  assert.deepEqual(controller.getState().catalog.map((project) => project.project_id), ['other'])
+  assert.equal(controller.getState().activeId, 'other')
+  assert.equal(controller.getState().snapshot?.snapshotId, 'snapshot-other')
+  assert.equal(controller.getState().mode, 'git')
+  assert.equal(controller.getState().codePath, undefined)
+})
+
+test('refresh clears project-scoped state when the catalog becomes empty', async () => {
+  const first = snapshot()
+  let catalogReads = 0
+  const controller = createRouteController(
+    routeApi(
+      { demo: first },
+      {
+        catalog: async () => {
+          catalogReads += 1
+          return catalogReads === 1
+            ? [{ project_id: 'demo', name: 'Demo', enabled: true, remote: 'origin', default_branch: 'main' }]
+            : []
+        },
+      },
+    ),
+  )
+  await controller.mount()
+  controller.setMode('plans')
+  await controller.openPlanFile('README.md')
+  assert.ok(controller.getState().planFile)
+
+  await controller.refresh()
+
+  assert.deepEqual(controller.getState().catalog, [])
+  assert.equal(controller.getState().activeId, undefined)
+  assert.equal(controller.getState().snapshot, undefined)
+  assert.equal(controller.getState().focus, null)
+  assert.equal(controller.getState().mode, 'git')
+  assert.equal(controller.getState().planPath, undefined)
+  assert.equal(controller.getState().planFile, undefined)
+  assert.equal(controller.getState().loading, false)
+})
+
+test('refresh reads the catalog without an active project and recovers from empty to non-empty', async () => {
+  const added = { ...snapshot(), project_id: 'added', snapshotId: 'snapshot-added' }
+  let catalogReads = 0
+  const controller = createRouteController(
+    routeApi(
+      { added },
+      {
+        catalog: async () => {
+          catalogReads += 1
+          return catalogReads === 1
+            ? []
+            : [{ project_id: 'added', name: 'Added', enabled: true, remote: 'origin', default_branch: 'main' }]
+        },
+      },
+    ),
+  )
+  await controller.mount()
+  assert.equal(controller.getState().activeId, undefined)
+
+  await controller.refresh()
+
+  assert.deepEqual(controller.getState().catalog.map((project) => project.project_id), ['added'])
+  assert.equal(controller.getState().activeId, 'added')
+  assert.equal(controller.getState().snapshot?.snapshotId, 'snapshot-added')
+})
+
+test('catalog refresh failure preserves the last-known-good catalog and snapshot', async () => {
+  const first = snapshot()
+  const pendingDetail = deferred()
+  let catalogReads = 0
+  const controller = createRouteController(
+    routeApi(
+      { demo: first },
+      {
+        catalog: async () => {
+          catalogReads += 1
+          if (catalogReads > 1) throw new ApiError('DODOMEKI_EXPORT_FAILED', 'Catalog unavailable.', 502)
+          return [{ project_id: 'demo', name: 'Demo', enabled: true, remote: 'origin', default_branch: 'main' }]
+        },
+        commit: async () => pendingDetail.promise,
+      },
+    ),
+  )
+  await controller.mount()
+  const previousCatalog = controller.getState().catalog
+  const previousSnapshot = controller.getState().snapshot
+  const detail = controller.selectFocus({ kind: 'commit', value: 'a'.repeat(40) })
+  assert.equal(controller.getState().detailLoading, true)
+
+  await controller.refresh()
+
+  assert.equal(controller.getState().catalog, previousCatalog)
+  assert.equal(controller.getState().snapshot, previousSnapshot)
+  assert.equal(controller.getState().activeId, 'demo')
+  assert.equal(controller.getState().error?.code, 'DODOMEKI_EXPORT_FAILED')
+  assert.equal(controller.getState().loading, false)
+  assert.equal(controller.getState().detailLoading, false)
+  pendingDetail.resolve({ detail: true })
+  await detail
+})
+
+test('a late catalog refresh cannot overwrite the newer registry snapshot', async () => {
+  const first = snapshot()
+  const olderCatalog = deferred()
+  const initialCatalog = [
+    { project_id: 'demo', name: 'Demo', enabled: true, remote: 'origin', default_branch: 'main' },
+    { project_id: 'other', name: 'Other', enabled: true, remote: 'origin', default_branch: 'main' },
+  ]
+  const current = { project_id: 'current', name: 'Current', enabled: true, remote: 'origin', default_branch: 'main' }
+  const stale = { project_id: 'stale', name: 'Stale', enabled: true, remote: 'origin', default_branch: 'main' }
+  let catalogReads = 0
+  const controller = createRouteController(
+    routeApi(
+      { demo: first },
+      {
+        catalog: async () => {
+          catalogReads += 1
+          if (catalogReads === 1) return initialCatalog
+          if (catalogReads === 2) return olderCatalog.promise
+          return [...initialCatalog, current]
+        },
+        snapshot: async (id) => ({ ...first, project_id: id }),
+      },
+    ),
+  )
+  await controller.mount()
+  const oldRefresh = controller.refresh()
+  const newRefresh = controller.refresh()
+  await newRefresh
+  olderCatalog.resolve([...initialCatalog, stale])
+  await oldRefresh
+
+  assert.deepEqual(controller.getState().catalog.map((project) => project.project_id), [
+    'demo', 'other', 'current',
+  ])
+})
+
 test('the route controller requires exact mutation acknowledgement and read-back before replacing state', async () => {
   const original = snapshot()
   const updated = { ...original, snapshotId: 'snap-2' }
@@ -467,6 +671,97 @@ test('server indeterminate mutation errors still trigger recovery', async () => 
   assert.equal(indeterminate.getState().mutationMessage, 'Mutation indeterminate; state reconciled.')
 })
 
+test('refresh cannot retire a branch mutation before read-back completes', async () => {
+  const original = snapshot()
+  const updated = {
+    ...original,
+    snapshotId: 'snapshot-mutated',
+    localGeneration: 2,
+    branches: { ...original.branches, local: [{ name: 'next', current: true }] },
+  }
+  const acknowledgement = {
+    verified: true,
+    generation: 2,
+    project_id: 'demo',
+    branch: 'next',
+    status: 'clean',
+    created: false,
+  }
+  const pendingMutation = deferred()
+  let catalogReads = 0
+  let snapshotReads = 0
+  const controller = createRouteController(
+    routeApi(
+      { demo: original },
+      {
+        catalog: async () => {
+          catalogReads += 1
+          return catalogReads === 1
+            ? [{ project_id: 'demo', name: 'Demo', enabled: true, remote: 'origin', default_branch: 'main' }]
+            : []
+        },
+        snapshot: async () => (++snapshotReads === 1 ? original : updated),
+        switchBranch: async () => pendingMutation.promise,
+      },
+    ),
+  )
+  await controller.mount()
+  const mutating = controller.mutate('switch', 'next')
+  assert.equal(controller.getState().mutationBusy, true)
+
+  await controller.refresh()
+
+  assert.equal(controller.getState().mutationBusy, true)
+  assert.equal(controller.getState().activeId, 'demo')
+  assert.equal(catalogReads, 1)
+  pendingMutation.resolve(acknowledgement)
+  await mutating
+  assert.equal(controller.getState().mutationBusy, false)
+  assert.equal(controller.getState().snapshot?.snapshotId, 'snapshot-mutated')
+
+  await controller.refresh()
+  assert.deepEqual(controller.getState().catalog, [])
+  assert.equal(controller.getState().activeId, undefined)
+})
+
+test('a recovery refresh preserves an indeterminate mutation gate after project removal', async () => {
+  const original = snapshot()
+  let catalogReads = 0
+  let snapshotReads = 0
+  const controller = createRouteController(
+    routeApi(
+      { demo: original },
+      {
+        catalog: async () => {
+          catalogReads += 1
+          return catalogReads === 1
+            ? [{ project_id: 'demo', name: 'Demo', enabled: true, remote: 'origin', default_branch: 'main' }]
+            : []
+        },
+        snapshot: async () => {
+          snapshotReads += 1
+          if (snapshotReads === 1) return original
+          throw new ApiError(snapshotReads === 2 ? 'NETWORK' : 'UNKNOWN_PROJECT', 'Project unavailable.', 502)
+        },
+        switchBranch: async () => {
+          throw new ApiError('READBACK_MISMATCH', 'Mutation read-back failed.', 409)
+        },
+      },
+    ),
+  )
+  await controller.mount()
+  await controller.mutate('switch', 'next')
+  assert.equal(controller.getState().mutationBusy, true)
+
+  await controller.refresh()
+
+  assert.equal(controller.getState().mutationBusy, true)
+  assert.equal(controller.getState().activeId, 'demo')
+  assert.equal(controller.getState().snapshot, original)
+  assert.equal(controller.getState().catalog[0]?.project_id, 'demo')
+  assert.equal(controller.getState().error?.code, 'UNKNOWN_PROJECT')
+})
+
 test('same-project refresh generations reject an older response', async () => {
   const original = snapshot()
   const newer = { ...original, snapshotId: 'snap-new' }
@@ -486,7 +781,11 @@ test('same-project refresh generations reject an older response', async () => {
   )
   await controller.mount()
   const older = controller.refresh()
+  await Promise.resolve()
+  assert.equal(reads, 2)
   const latest = controller.refresh()
+  await Promise.resolve()
+  assert.equal(reads, 3)
   newRead.resolve(newer)
   await latest
   oldRead.resolve({ ...original, snapshotId: 'snap-old' })
