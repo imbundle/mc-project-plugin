@@ -375,13 +375,33 @@ def test_unsupported_format_is_not_replaced_by_a_config_registry(
 def test_missing_dodomeki_executable_is_a_visible_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _export, config_path, _registry_path, _executable = _export_fixture(tmp_path, monkeypatch)
-    monkeypatch.setattr(dodomeki_registry.shutil, "which", lambda _name: None)
-    loader = getattr(dodomeki_registry, "load_dodomeki_registry", None)
-    assert callable(loader), "the Dodomeki loader must be available"
+    home = tmp_path / "home"
+    path = tmp_path / "path"
+    home.mkdir()
+    path.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(path))
 
     with pytest.raises(RegistryError, match="DODOMEKI_EXPORT_FAILED"):
-        loader(config_path, runner=lambda _argv, _timeout: pytest.fail("missing executable must fail before runner"))
+        dodomeki_registry._command(None)
+
+
+def test_default_command_falls_back_to_home_local_bin_when_not_in_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    path = tmp_path / "path"
+    home.mkdir()
+    path.mkdir()
+    executable = home / ".local" / "bin" / "dodomeki"
+    executable.parent.mkdir(parents=True)
+    executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    executable.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(path))
+
+    assert dodomeki_registry.shutil.which("dodomeki") is None
+    assert dodomeki_registry._command(None) == [str(executable.resolve(strict=True)), "export"]
 
 
 def test_default_command_is_resolved_by_server_and_has_no_shell(

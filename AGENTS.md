@@ -25,6 +25,8 @@
 - Separate read-only Git/GitHub operations from branch mutations.
 - Mutations require strict validation, bounded execution, per-project locking, and read-back verification.
 - Write GitHub issues and pull requests, commit messages, and source-code comments in English.
+- Write all repository content in English: code, identifiers, CLI messages, comments, tests, docs, and commit/PR text.
+- Store documentation in `docs/`; keep `README.md` a short entry point.
 - Preserve the accepted UI baseline (design target congelato `mockup-projects-v4.html`, 17/09/2026): Files tree compatta, Local/Remote branch tabs senza pill dura, breadcrumb (`DIFF/HISTORY/COMMIT`) come header della colonna centrale con Last updated + Refresh a destra, sidebar accordion flat, Issues e Pull requests come accordion separati nella sidebar (non più footer nella colonna centrale), colonna centrale flat senza card arrotondate.
 - Workspace mode `Git | Code` (issue #26/#28): il selettore modalità vive nella colonna 2 dell'header, sopra la griglia. `Git` = baseline congelata v4, invariata. `Code` = modalità separata: sidebar con albero lazy dell'intero repository (`/tree`) e colonna centrale con editor read-only CodeMirror (`/file`, cap 256KB, syntax highlighting per lingua, righe numerate, nessun editing), rendering diretto del Markdown per `.md`/`.markdown` (senza CodeMirror o toggle Preview) e viewer binari per immagini/PDF via `file/raw`; nessun edit/ricerca/simboli nel MVP. Lo stato `mode` è globale nel route controller e al cambio progetto si resetta a `git` con stato Code scartato. La modalità Code è una superficie nuova, non una variante della baseline v4 (AGENTS.md aggiornato in commit dedicato, 18/09/2026).
 
