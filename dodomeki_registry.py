@@ -97,13 +97,14 @@ def _export_json(argv: Sequence[str], runner: Callable[[Sequence[str], float], s
 
 def _command(argv: Sequence[str] | None) -> list[str]:
     if argv is None:
-        executable = shutil.which("dodomeki")
-        if executable is None:
-            raise RegistryError("DODOMEKI_EXPORT_FAILED")
         try:
-            return [str(Path(executable).resolve(strict=True)), "export"]
+            executable = shutil.which("dodomeki") or str(Path.home() / ".local" / "bin" / "dodomeki")
+            resolved = Path(executable).resolve(strict=True)
         except (OSError, RuntimeError) as exc:
             raise RegistryError("DODOMEKI_EXPORT_FAILED") from exc
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+            raise RegistryError("DODOMEKI_EXPORT_FAILED")
+        return [str(resolved), "export"]
 
     command = list(argv)
     if len(command) not in {2, 4} or not command[0] or command[-1] != "export":
